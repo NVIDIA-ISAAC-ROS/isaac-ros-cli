@@ -13,6 +13,7 @@ scripts/install-pip-shim usr/lib/isaac-ros-cli/
 scripts/check-pip-shim-readiness usr/lib/isaac-ros-cli/
 scripts/run_dev/build_image_layers.py usr/lib/isaac-ros-cli/
 scripts/run_dev/isaac_ros_common_config_utils.py usr/lib/isaac-ros-cli/
+scripts/run_dev/rosdep_dependency_probe.sh usr/lib/isaac-ros-cli/
 scripts/run_dev/run_dev.py usr/lib/isaac-ros-cli/
 scripts/profile.d/isaac-ros-cli-path.sh etc/profile.d/
 docker/packaging/10-isaac-ros-cuda-13-3-guard.pref etc/apt/preferences.d/

@@ -7,6 +7,7 @@
 # license agreement from NVIDIA CORPORATION is strictly prohibited.
 
 from .loader import (
+    config_docker_search_dirs,
     ConfigScope,
     load_config,
     load_environment_mode,
@@ -23,6 +24,7 @@ from .validator import (
 
 __all__ = [
     "ConfigScope",
+    "config_docker_search_dirs",
     "InvalidConfigError",
     "IsaacRosCliConfig",
     "IsaacRosCliConfigOverlay",

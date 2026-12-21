@@ -32,21 +32,42 @@ class ConfigScope(Enum):
     WORKSPACE = auto()
 
 
-_CONFIG_SOURCE_CANDIDATES: Dict[ConfigScope, Optional[Path]] = {
-    # Read-only default config, shipped with the package
-    ConfigScope.READ_ONLY: Path("/usr/share/isaac-ros-cli/config.yaml"),
+def _config_source_candidates() -> Dict[ConfigScope, Optional[Path]]:
+    workspace = os.getenv("ISAAC_ROS_WS")
+    return {
+        # Read-only default config, shipped with the package
+        ConfigScope.READ_ONLY: Path("/usr/share/isaac-ros-cli/config.yaml"),
 
-    # System-level overrides, written to by the CLI
-    ConfigScope.SYSTEM: Path("/etc/isaac-ros-cli/config.yaml"),
+        # System-level overrides, written to by the CLI
+        ConfigScope.SYSTEM: Path("/etc/isaac-ros-cli/config.yaml"),
 
-    # User-level overrides, written to by the user and mentioned in the documentation
-    ConfigScope.USER: Path.home() / ".config" / "isaac-ros-cli" / "config.yaml",
+        # User-level overrides, written to by the user and mentioned in the documentation
+        ConfigScope.USER: Path.home() / ".config" / "isaac-ros-cli" / "config.yaml",
 
-    # Workspace-level overrides, for power users
-    ConfigScope.WORKSPACE: (
-        Path(os.getenv("ISAAC_ROS_WS", "")) / ".isaac-ros-cli" / "config.yaml"
-    ) if os.getenv("ISAAC_ROS_WS") else None,
-}
+        # Workspace-level overrides, for power users
+        ConfigScope.WORKSPACE: (
+            Path(workspace) / ".isaac-ros-cli" / "config.yaml"
+        ) if workspace else None,
+    }
+
+
+def _config_docker_dir(scope: ConfigScope) -> Path:
+    """Return the companion Dockerfile directory for a configuration scope."""
+    candidates = _config_source_candidates()
+    config_path = candidates[scope]
+    if config_path is None:
+        raise ValueError("Cannot resolve workspace Docker directory: ISAAC_ROS_WS is not set.")
+    return config_path.parent / "docker"
+
+
+def config_docker_search_dirs() -> List[Path]:
+    """Return companion Dockerfile directories in image-resolution precedence order."""
+    candidates = _config_source_candidates()
+    return [
+        _config_docker_dir(scope)
+        for scope, config_path in reversed(list(candidates.items()))
+        if config_path is not None
+    ]
 
 
 def load_environment_mode() -> str:
@@ -75,8 +96,9 @@ def load_config(
     extra_overlays: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> IsaacRosCliConfig:
     """Load the merged Isaac ROS CLI configuration."""
+    candidates = _config_source_candidates()
     sources: List[Path] = []
-    for path in _CONFIG_SOURCE_CANDIDATES.values():
+    for path in candidates.values():
         # Skip unavailable paths
         if path is None:
             continue
@@ -89,7 +111,7 @@ def load_config(
             "No Isaac ROS CLI configuration files found. Tried: "
             + ", ".join(
                 str(path)
-                for path in _CONFIG_SOURCE_CANDIDATES.values()
+                for path in candidates.values()
                 if path is not None
             )
         )
@@ -136,7 +158,7 @@ def update_config(overlay: Mapping[str, Any], scope: ConfigScope) -> Path:
     if scope == ConfigScope.READ_ONLY:
         raise ValueError("Cannot write to read-only config.")
 
-    target = _CONFIG_SOURCE_CANDIDATES[scope]
+    target = _config_source_candidates()[scope]
     if target is None:
         raise ValueError("Cannot write workspace config: ISAAC_ROS_WS is not set.")
     target.parent.mkdir(parents=True, exist_ok=True)

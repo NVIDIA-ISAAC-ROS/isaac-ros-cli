@@ -1,0 +1,43 @@
+# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+#
+# NVIDIA CORPORATION and its licensors retain all intellectual property
+# and proprietary rights in and to this software, related documentation
+# and any modifications thereto. Any use, reproduction, disclosure or
+# distribution of this software and related documentation without an express
+# license agreement from NVIDIA CORPORATION is strictly prohibited.
+
+# Use China-local public package mirrors for later Docker layers and runtime.
+ARG BASE_IMAGE=ubuntu:24.04
+FROM ${BASE_IMAGE}
+
+ARG PLATFORM
+
+# Replace public Ubuntu and ROS 2 repository hosts while preserving each
+# source's suites, components, architecture filters, and signing keys.
+RUN set -eu; \
+    case "${PLATFORM}" in \
+        amd64) \
+            ubuntu_pattern='(archive|security)\.ubuntu\.com/ubuntu'; \
+            ubuntu_mirror='https://mirrors.aliyun.com/ubuntu' ;; \
+        arm64) \
+            ubuntu_pattern='ports\.ubuntu\.com/ubuntu-ports'; \
+            ubuntu_mirror='https://mirrors.aliyun.com/ubuntu-ports' ;; \
+        *) \
+            echo "Unsupported platform for China package mirrors: ${PLATFORM}" >&2; \
+            exit 1 ;; \
+    esac; \
+    for source_file in \
+        /etc/apt/sources.list \
+        /etc/apt/sources.list.d/*.list \
+        /etc/apt/sources.list.d/*.sources; do \
+        [ -f "${source_file}" ] || continue; \
+        sed -Ei \
+            -e "s@https?://${ubuntu_pattern}@${ubuntu_mirror}@g" \
+            -e 's@https?://packages\.ros\.org/ros2/ubuntu@https://mirrors.aliyun.com/ros2/ubuntu@g' \
+            "${source_file}"; \
+    done; \
+    apt-get update
+
+# Use Aliyun for PyPI and let APT select the China-specific pip shim packages.
+COPY patches/pip-cn.conf /etc/pip.conf
+COPY packaging/50-isaac-ros-pip-shims-cn.pref /etc/apt/preferences.d/

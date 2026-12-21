@@ -1,0 +1,33 @@
+# Prefer China-specific PyTorch pip shims and prevent APT from selecting the
+# globally routed packages when resolving their provided package names.
+Package: python3-dex-retargeting-pip-shim
+Pin: version *
+Pin-Priority: -1
+
+Package: python3-dex-retargeting-pip-shim-cn
+Pin: version *
+Pin-Priority: 1001
+
+Package: python3-lerobot-pip-shim
+Pin: version *
+Pin-Priority: -1
+
+Package: python3-lerobot-pip-shim-cn
+Pin: version *
+Pin-Priority: 1001
+
+Package: python3-torch-pip-shim
+Pin: version *
+Pin-Priority: -1
+
+Package: python3-torch-pip-shim-cn
+Pin: version *
+Pin-Priority: 1001
+
+Package: python3-torchvision-pip-shim
+Pin: version *
+Pin-Priority: -1
+
+Package: python3-torchvision-pip-shim-cn
+Pin: version *
+Pin-Priority: 1001

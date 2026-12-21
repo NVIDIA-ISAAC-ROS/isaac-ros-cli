@@ -22,10 +22,48 @@ from typing import Dict, List, Tuple
 import termcolor
 import yaml
 
+# The Debian install provides isaac_ros_cli in dist-packages; source checkouts do not.
+script_path = Path(__file__).resolve()
+if script_path.parent.name == 'run_dev':
+    source_python_dir = script_path.parents[2] / 'src'
+    if source_python_dir.is_dir() and str(source_python_dir) not in sys.path:
+        sys.path.insert(0, str(source_python_dir))
+
+from isaac_ros_cli.config import config_docker_search_dirs  # noqa: E402,I100
+
+
+# CI exports these from ci/gitlab_workflows/common_variables.yaml; this fallback
+# is what lets local builds work without it.
+_DEFAULT_ARTIFACTORY_HOST = 'artifactory.nvidia.com'
+DEFAULT_CONFIG_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '.build_image_layers.yaml')
+
+
+def artifactory_build_args():
+    """Resolve the ARTIFACTORY_* build args from the environment."""
+    host = os.getenv('ARTIFACTORY_MIRROR_HOST') or _DEFAULT_ARTIFACTORY_HOST
+    return {
+        'ARTIFACTORY_MIRROR_REGISTRY': (
+            os.getenv('ARTIFACTORY_MIRROR_REGISTRY') or f'{host}:443'
+        ),
+        'ARTIFACTORY_MIRROR_URL': (
+            os.getenv('ARTIFACTORY_MIRROR_URL') or f'https://{host}/artifactory'
+        ),
+    }
+
 
 # -----------------------------------------------------------------------------
 # Utility functions
 # -----------------------------------------------------------------------------
+def get_isaac_debian_distro_suffix(isaac_ros_platform):
+    """Return the Isaac Debian repository suffix for a platform identifier."""
+    return {
+        'amd64': '',
+        'arm64-jetpack': '-jetpack',
+        'arm64-fastos': '-fastos',
+    }.get(isaac_ros_platform, '')
+
+
 def extract_env_vars(source_filepath, keys=None):
     if not os.path.exists(source_filepath):
         return None
@@ -265,6 +303,19 @@ class Config:
             config_dict[target_key] = config_vars[source_key]
         return self.load(config_dict)
 
+    def load_image_build_config(self):
+        """Load legacy image-build settings and Dockerfile search directories."""
+        self.load_shell_common_config()
+        self.load_config_scope_docker_search_dirs()
+
+    def load_config_scope_docker_search_dirs(self):
+        """Prepend Dockerfile directories associated with CLI configuration scopes."""
+        search_dirs = [str(path) for path in config_docker_search_dirs()]
+        search_dirs.extend(self.docker_search_dirs_)
+        self.docker_search_dirs_ = list(dict.fromkeys(
+            os.path.abspath(os.path.expanduser(path)) for path in search_dirs
+        ))
+
     def load_yaml(self, config_file):
         if not os.path.exists(config_file):
             return False
@@ -324,6 +375,14 @@ class Config:
         return True
 
 
+def load_build_config(platform_, config_file=DEFAULT_CONFIG_FILE):
+    """Use the same configuration inputs for image builds and image names."""
+    config = Config(platform_=platform_)
+    config.load_image_build_config()
+    config.load_yaml(config_file)
+    return config
+
+
 class Dockerfile:
     EXTRA_HASH_INPUTS = {
         "isaac_ros": [
@@ -332,6 +391,9 @@ class Dockerfile:
             Path("docker/rosdep/extra_rosdeps.yaml"),
             Path(".docker-deb-overrides/isaac-ros-cli_*.deb"),
             Path("rosdep/extra_rosdeps.yaml"),
+            # Middleware profiles are copied into the image from docker/middleware_profiles/
+            # (see Dockerfile.isaac_ros), so edits must change the tag.
+            Path("docker/middleware_profiles/*profile.xml"),
         ],
     }
 
@@ -361,6 +423,12 @@ class Dockerfile:
             hash_md5 = hashlib.md5()
             for input_path in input_paths:
                 hash_md5.update(calculate_md5(input_path).encode())
+                if input_path != self.dockerfile_path_:
+                    # Extra inputs are copied into the image under their own names, so a
+                    # rename with identical content must also change the tag. Hash only
+                    # the file name: the same file sits at different paths in different
+                    # context roots, which must not change the tag.
+                    hash_md5.update(input_path.name.encode())
             self.md5_hash_ = hash_md5.hexdigest()
         return self.md5_hash_
 
@@ -393,7 +461,13 @@ class ImageBuildPlan:
         for d in sorted(self.dockerfiles_, key=lambda x: x.image_key()):
             individual_hash = d.md5_hash()
             hash_md5.update(f"{individual_hash}\n".encode())
-        for key, value in sorted(self.build_variables_.items()):
+
+        # The same Dockerfile built against a different registry is a different
+        # image. release/nspect_manager/nspect_manager/image.py recomputes this
+        # digest and must stay in sync.
+        digest_variables = dict(self.build_variables_)
+        digest_variables.update(artifactory_build_args())
+        for key, value in sorted(digest_variables.items()):
             hash_md5.update(f"{key}={value}\n".encode())
         return hash_md5.hexdigest()
 
@@ -446,8 +520,7 @@ class ImageBuildPlan:
             expected to be pulled from the registry instead of rebuilt locally.
         """
         build_plan = {}
-        # CI overrides this to a registry its token can push to.
-        nvcr_url = os.getenv("ISAAC_ROS_NVCR_URL") or "nvcr.io/nvidia/isaac/ros"
+        nvcr_url = "nvcr.io/nvidia/isaac/ros"
         dockerfile_list = self.dockerfiles_
         file_arch = 'arm64' if arch == 'aarch64' else 'amd64'
         if isaac_ros_platform is None:
@@ -484,14 +557,7 @@ class ImageBuildPlan:
 
         build_plan['targets'] = {}
         targets = build_plan['targets']
-        # Derive the distro suffix from the platform identifier to pre-source
-        # the appropriate apt repository.
-        _DISTRO_SUFFIX = {
-            'amd64': '',
-            'arm64-jetpack': '-jetpack',
-            'arm64-fastos': '-fastos',
-        }
-        distro_suffix = _DISTRO_SUFFIX.get(isaac_ros_platform, '')
+        distro_suffix = get_isaac_debian_distro_suffix(isaac_ros_platform)
 
         for i, target in enumerate(dockerfile_list):
             target_name = get_target(dockerfile_list[:i+1])
@@ -500,6 +566,7 @@ class ImageBuildPlan:
             target_dict['context'] = str(target.context_dir_)
             target_dict['dockerfile'] = target.dockerfile_path_
             target_dict['args'] = {
+                **artifactory_build_args(),
                 'PLATFORM': file_arch,
                 'ISAAC_DEBIAN_DISTRO_SUFFIX': distro_suffix,
                 'ISAAC_ROS_PLATFORM': isaac_ros_platform,
@@ -706,7 +773,8 @@ def get_image_name(
     env_list,
     isaac_ros_platform,
     include_hash=False,
-    build_args: List[str] = None
+    build_args: List[str] = None,
+    config_file: str = DEFAULT_CONFIG_FILE,
 ):
     """Get the full image name for a given environment list and platform.
 
@@ -717,6 +785,7 @@ def get_image_name(
             (e.g. 'amd64', 'arm64-jetpack', 'arm64-fastos')
         include_hash (bool): Whether to include the hash in the image name
         build_args (List[str]): Build arguments that affect image contents
+        config_file (str): Build configuration YAML, as used by the build CLI
 
     Returns:
         str: Full image name including registry, environment components,
@@ -727,12 +796,12 @@ def get_image_name(
         base_name += f"-{os.getenv('CONFIG_CONTAINER_NAME_SUFFIX')}"
 
     # Derive coarse architecture for Config (remote builder selection, etc.)
-    config = Config(
-        platform_="x86_64" if isaac_ros_platform == "amd64"
+    config = load_build_config(
+        "x86_64" if isaac_ros_platform == "amd64"
         else "aarch64" if isaac_ros_platform.startswith("arm64")
-        else platform.uname().machine
+        else platform.uname().machine,
+        config_file,
     )
-    config.load_shell_common_config()
     # Create ImageBuildPlan to get the hash
     image_key = ImageKey.from_key_set(env_list, key_order=config.image_key_order_)
     build_plan = resolve_dockerfiles(
@@ -741,7 +810,8 @@ def get_image_name(
         context_overrides=config.context_overrides_
     )
     if build_plan:
-        build_plan.build_variables_.update(parse_build_args(build_args))
+        config.build_args_.update(parse_build_args(build_args))
+        build_plan.build_variables_.update(config.build_args_)
 
     if include_hash:
         if build_plan:
@@ -767,7 +837,7 @@ def get_image_name(
 
 def main(image_key_set: List[str],
          target_image_name: str = None,
-         config_file: str = None,
+         config_file: str = DEFAULT_CONFIG_FILE,
          verbose=False,
          no_cache=False,
          base_image=None,
@@ -785,11 +855,9 @@ def main(image_key_set: List[str],
 
     platform_ = platform_ if platform_ else platform.uname().machine
 
-    config = Config(platform_=platform_)
+    config = load_build_config(platform_, config_file)
     config.verbose_ = verbose
-    config.load_shell_common_config()
     config.context_dir_ = context_dir
-    config.load_yaml(config_file)
     config.target_image_name_ = target_image_name
     config.base_image_ = base_image
 
@@ -898,6 +966,7 @@ def main(image_key_set: List[str],
                 run_shell(
                     f'docker buildx create --driver kubernetes --name {builder_name} '
                     f'--driver-opt namespace=docker-builder '
+                    f'--driver-opt rootless=true '
                     f'\'--driver-opt="nodeselector={k8s_nodeselector}"\' '
                     f'--driver-opt requests.cpu=4 '
                     f'--driver-opt requests.memory=12Gi '
@@ -1011,10 +1080,7 @@ if __name__ == "__main__":
         '--config_file',
         type=str,
         dest='config_file',
-        default=os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            '.build_image_layers.yaml'
-        ),
+        default=DEFAULT_CONFIG_FILE,
         help='Config YAML file'
     )
     parser.add_argument(

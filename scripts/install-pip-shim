@@ -21,7 +21,8 @@ fi
 
 PACKAGE_SPEC="$1"
 shift
-EXTRA_PIP_ARGS=("$@")
+# pip's 15s default read timeout is too tight for the torch and CUDA wheels
+EXTRA_PIP_ARGS=(--timeout "${PIP_SHIM_TIMEOUT:-120}" "$@")
 
 DEFAULT_CONSTRAINT_FILE="/usr/share/isaac-ros-cli/pip_shim_constraints.txt"
 FASTOS_CONSTRAINT_FILE="/usr/share/isaac-ros-cli/pip_shim_constraints_fastos.txt"

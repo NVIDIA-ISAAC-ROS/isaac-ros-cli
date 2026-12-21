@@ -87,16 +87,24 @@ PACKAGED_JETSON_PREF = "/etc/isaac-ros-cli/docker/packaging/20-isaac-ros-jetson.
 ARCH_REPOS = {
     "amd64": {
         "ubuntu_mirror_env": "UBUNTU_MIRROR_AMD64",
-        "ubuntu_mirror": "http://archive.ubuntu.com/ubuntu",
+        "ubuntu_mirror": (
+            "https://artifactory.nvidia.com/artifactory/ubuntu-remote/ubuntu"
+        ),
         "security_mirror_env": "UBUNTU_SECURITY_MIRROR_AMD64",
-        "security_mirror": "http://security.ubuntu.com/ubuntu",
+        "security_mirror": (
+            "https://artifactory.nvidia.com/artifactory/ubuntu-remote/ubuntu"
+        ),
         "cuda_repo_arch": "x86_64",
     },
     "arm64": {
         "ubuntu_mirror_env": "UBUNTU_MIRROR_ARM64",
-        "ubuntu_mirror": "http://ports.ubuntu.com/ubuntu-ports",
+        "ubuntu_mirror": (
+            "https://artifactory.nvidia.com/artifactory/ubuntu-ports-remote/ubuntu-ports"
+        ),
         "security_mirror_env": "UBUNTU_SECURITY_MIRROR_ARM64",
-        "security_mirror": "http://ports.ubuntu.com/ubuntu-ports",
+        "security_mirror": (
+            "https://artifactory.nvidia.com/artifactory/ubuntu-ports-remote/ubuntu-ports"
+        ),
         "cuda_repo_arch": "sbsa",
     },
 }

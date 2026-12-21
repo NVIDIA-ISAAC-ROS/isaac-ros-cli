@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<!--
+Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+
+NVIDIA CORPORATION and its licensors retain all intellectual property
+and proprietary rights in and to this software, related documentation
+and any modifications thereto.  Any use, reproduction, disclosure or
+distribution of this software and related documentation without an express
+license agreement from NVIDIA CORPORATION is strictly prohibited.
+
+Opt-in Fast DDS profile for large BEST_EFFORT messages (NVBug 6830365).
+
+Measured with the stock Fast DDS 3.6.2 settings in the isaac_ros image: a
+BEST_EFFORT subscriber received no samples (DGX Spark) or a fraction of them
+(x86) from a 30 Hz publisher in the same container once the messages were 1 MB
+or larger, while a RELIABLE subscriber received all of them. 64 KB and 256 KB
+messages were not affected. The apriltag node subscribes to images with
+SENSOR_DATA (BEST_EFFORT) QoS, and a 1280x720 rgb8 image is 2.7 MB.
+
+On a DGX Spark, enlarging either the shared memory segment or the UDP socket
+buffers alone restored full-rate delivery. The root cause between the two has
+not been isolated, so this profile enlarges both while keeping both transports:
+  - shared memory segment: 128 MB
+  - UDP send/receive socket buffers: 4 MB (tested where net.core.rmem_max is
+    4194304)
+
+Not applied by default. Enable it with:
+  export FASTDDS_DEFAULT_PROFILES_FILE=/usr/local/share/middleware_profiles/fastdds_large_message_profile.xml
+In a measurement on the Spark, the publisher process needed the profile; a
+subscriber using it did not help when the publisher used the stock settings.
+For UDP only, see rtps_udp_profile.xml.
+-->
+
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles" >
+    <transport_descriptors>
+        <transport_descriptor>
+            <transport_id>IsaacShmTransport</transport_id>
+            <type>SHM</type>
+            <segment_size>134217728</segment_size>
+        </transport_descriptor>
+        <transport_descriptor>
+            <transport_id>IsaacUdpTransport</transport_id>
+            <type>UDPv4</type>
+            <sendBufferSize>4194304</sendBufferSize>
+            <receiveBufferSize>4194304</receiveBufferSize>
+        </transport_descriptor>
+    </transport_descriptors>
+
+    <participant profile_name="isaac_ros_large_message_profile" is_default_profile="true">
+        <rtps>
+            <userTransports>
+                <transport_id>IsaacShmTransport</transport_id>
+                <transport_id>IsaacUdpTransport</transport_id>
+            </userTransports>
+            <useBuiltinTransports>false</useBuiltinTransports>
+        </rtps>
+    </participant>
+</profiles>

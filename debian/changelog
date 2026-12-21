@@ -1,9 +1,20 @@
+isaac-ros-cli (2.8.0-1) noble; urgency=low
+
+  * Add `isaac-ros generate-docker-layer` to generate a reusable dependency layer for selected packages or, with `--all`, the whole workspace, and `--probe-image-key` to choose the base image used to resolve dependencies.
+  * Add an opt-in `cn` image layer that uses China-local Ubuntu, ROS 2, and PyPI mirrors, enabled with `docker.image.additional_image_keys: [cn]`.
+  * Update the RealSense SDK to v2.59.1 and the ROS wrapper to 4.59.1, which builds natively on ROS 2 Lyrical without a local patch.
+  * Forward `PIP_INDEX_URL` and `PIP_EXTRA_INDEX_URL` into the development container, and raise the pip shim download timeout to 120 seconds, configurable with `PIP_SHIM_TIMEOUT`.
+  * Add rosdep mappings for CUDA buffer backend, Isaac ROS Deploy converter, and benchmark asset packages, and remove mappings for retired packages.
+
+ -- Isaac ROS Maintainers <isaac-ros-maintainers@nvidia.com>  Fri, 18 Dec 2026 12:00:00 +0000
+
 isaac-ros-cli (2.7.0-1) noble; urgency=low
 
   * Prefer Isaac ROS DeepStream packages on x86_64, Jetson, and DGX Spark.
-  * Replace the `nvv4l2` rosdep key with `deepstream`.
   * Add rosdep mappings for GraspGenX, Unitree H2, and Flexiv Isaac Sim utilities.
   * Add Python dependency mappings for hand tracking and inverse kinematics.
+  * Fix the Python OpenCV rosdep mapping to use the system package.
+  * Rename the CUDA Python placeholder package for ROS 2 Lyrical.
 
  -- Isaac ROS Maintainers <isaac-ros-maintainers@nvidia.com>  Tue, 27 Oct 2026 12:00:00 +0000
 

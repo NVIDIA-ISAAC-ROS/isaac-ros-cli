@@ -6,13 +6,15 @@
 # distribution of this software and related documentation without an express
 # license agreement from NVIDIA CORPORATION is strictly prohibited.
 
-import yaml
 import os
+
+import yaml
 
 # Get the absolute path of this script
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 COMMON_CONFIG_FILE_PATHS = [
+    os.path.expandvars("$ISAAC_ROS_WS/scripts/.build_image_layers.yaml"),
     os.path.expandvars("$ISAAC_ROS_WS/../scripts/.build_image_layers.yaml"),
     # scripts/
     os.path.join(SCRIPT_DIR, '../../../.build_image_layers.yaml'),
