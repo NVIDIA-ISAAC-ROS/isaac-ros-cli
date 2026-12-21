@@ -191,7 +191,47 @@ class TestRunDevBuildArgs(unittest.TestCase):
             'amd64',
             include_hash=True,
             build_args=build_args,
+            config_file='/fake/config.yaml',
         )
+
+    def test_resolve_target_image_looks_up_name_with_the_build_config(self):
+        args = types.SimpleNamespace(
+            no_cache=False,
+            use_cached_build_image=False,
+            isaac_ros_platform='amd64',
+        )
+        config = {'cache_from_registry_names': ['registry.example.com']}
+
+        with mock.patch.object(self.run_dev, 'check_docker_logins',
+                               return_value='registry.example.com'), \
+             mock.patch.object(self.run_dev, 'get_image_name',
+                               return_value='img:latest') as m_get_image_name:
+            self.run_dev.resolve_target_image(
+                args, config, ['isaac_ros'], config_path='/fake/config.yaml')
+
+        self.assertEqual(
+            m_get_image_name.call_args.kwargs['config_file'], '/fake/config.yaml')
+
+    def test_every_mode_resolves_the_image_with_the_build_config(self):
+        for mode in ('build', 'start', 'run'):
+            with self.subTest(mode=mode), \
+                    mock.patch('sys.argv', [
+                        'run_dev.py', '--mode', mode, '--isaac-dir', '/tmp/fake']), \
+                    contextlib.ExitStack() as stack:
+                for name in ('validate_prerequisites', 'ensure_image_available',
+                             'start_container', 'remove_exited_container',
+                             'check_local_image_exists'):
+                    stack.enter_context(mock.patch.object(self.run_dev, name))
+                stack.enter_context(mock.patch.object(
+                    self.run_dev, 'attach_to_running_container', return_value=False))
+                m_resolve = stack.enter_context(mock.patch.object(
+                    self.run_dev, 'resolve_target_image',
+                    return_value=('img:latest', 'reg', 'cached:latest')))
+                with _silence_stdio():
+                    self.run_dev.main()
+
+                self.assertEqual(
+                    m_resolve.call_args.kwargs.get('config_path'), '/fake/config.yaml')
 
     def test_ensure_image_available_forwards_build_args_to_builder(self):
         build_args = ['ISAAC_DEBIAN_REPOSITORY=https://apt.example.test/isaac-ros']

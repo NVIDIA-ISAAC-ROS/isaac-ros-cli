@@ -8,13 +8,15 @@
 
 # Dockerfile for setting up Realsense driver
 #  https://github.com/jetsonhacks/installRealSenseSDK
-ARG BASE_IMAGE=ubuntu:24.04
+# Defaulted so a standalone `docker build` still resolves; builders override it.
+ARG ARTIFACTORY_MIRROR_REGISTRY=artifactory.nvidia.com
+ARG BASE_IMAGE=${ARTIFACTORY_MIRROR_REGISTRY}/docker-remote/ubuntu:24.04
 FROM ${BASE_IMAGE}
 SHELL ["/bin/bash", "-c"]
 
-ARG LIBREALSENSE_SOURCE_VERSION=v2.56.3
+ARG LIBREALSENSE_SOURCE_VERSION=v2.59.1
 ARG REALSENSE_ROS_GIT_URL=https://github.com/realsenseai/realsense-ros.git
-ARG REALSENSE_ROS_VERSION=r/4.56.3
+ARG REALSENSE_ROS_VERSION=4.59.1
 ARG LIBREALSENSE_BUILD_TOOL_OPTIONS=--force_rsusb
 ARG ISAAC_ROS_PLATFORM=""
 
@@ -32,14 +34,11 @@ RUN chmod +x /opt/realsense/install-realsense-dependencies.sh && \
     /opt/realsense/install-realsense-dependencies.sh
 RUN chmod +x /opt/realsense/build-librealsense.sh && /opt/realsense/build-librealsense.sh -v ${LIBREALSENSE_SOURCE_VERSION} ${LIBREALSENSE_BUILD_TOOL_OPTIONS}
 
-COPY patches/realsense-ros-lyrical.patch /opt/realsense/realsense-ros-lyrical.patch
-
 RUN --mount=type=cache,sharing=locked,target=/var/cache/apt --mount=type=cache,sharing=locked,target=/var/lib/apt/lists \
     : "${ROS_ROOT:?ROS_ROOT must be set by the ROS base layer}" \
     && : "${ROS_DISTRO:?ROS_DISTRO must be set by the ROS base layer}" \
     && mkdir -p ${ROS_ROOT}/src && cd ${ROS_ROOT}/src \
-    && git clone --depth 1 ${REALSENSE_ROS_GIT_URL} -b ${REALSENSE_ROS_VERSION} \
-    && git -C realsense-ros apply /opt/realsense/realsense-ros-lyrical.patch
+    && git clone --depth 1 ${REALSENSE_ROS_GIT_URL} -b ${REALSENSE_ROS_VERSION}
 
 # Install realsense-ros ROS 2 package
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -58,6 +57,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && cd ${ROS_ROOT}/src/realsense-ros/realsense2_camera && bloom-generate rosdebian \
     && sed -i 's/dh_shlibdeps -/dh_shlibdeps --dpkg-shlibdeps-params=--ignore-missing-info -/g' debian/rules \
     && sed -i "s/ros-${ROS_DISTRO}-librealsense2, //g" debian/control \
-    && fakeroot debian/rules binary \
+    && DEB_BUILD_OPTIONS=nocheck fakeroot debian/rules binary \
     && cd ../ && apt-get install -y ./*.deb \
     && cd ../ && rm -Rf ${ROS_ROOT}/src/realsense-ros

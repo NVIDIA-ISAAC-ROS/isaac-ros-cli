@@ -43,8 +43,6 @@ adduser "${USERNAME}" sudo >/dev/null
 # has no group to add the user to. So here we grant access by changing the node
 # itself to video group.
 # The SIPL camera node uses it to control the GMSL cameras' frame-sync generator.
-# Note: under --privileged /dev is the host's, so this persists on the host until
-# reboot.
 if [ -e /dev/fsync-group ]; then
   if ! chgrp video /dev/fsync-group || ! chmod 0660 /dev/fsync-group; then
     echo "Warning: could not grant the video group access to /dev/fsync-group" >&2

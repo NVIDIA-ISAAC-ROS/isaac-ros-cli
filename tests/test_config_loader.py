@@ -39,8 +39,8 @@ class ConfigLoaderTests(unittest.TestCase):
     def _patch_sources(self):
         return patch.object(
             config_loader,
-            "_CONFIG_SOURCE_CANDIDATES",
-            {
+            "_config_source_candidates",
+            return_value={
                 ConfigScope.READ_ONLY: self.read_only,
                 ConfigScope.SYSTEM: self.system,
                 ConfigScope.USER: self.user,
@@ -79,6 +79,20 @@ class ConfigLoaderTests(unittest.TestCase):
 
         with patch.object(config_loader, "ENVIRONMENT_MODE_CONFIG_PATH", self.env_file):
             self.assertEqual(config_loader.load_environment_mode(), "venv")
+
+    def test_config_docker_search_dirs_follow_scope_precedence(self):
+        with self._patch_sources():
+            search_dirs = config_loader.config_docker_search_dirs()
+
+        self.assertEqual(
+            search_dirs,
+            [
+                self.workspace.parent / "docker",
+                self.user.parent / "docker",
+                self.system.parent / "docker",
+                self.read_only.parent / "docker",
+            ],
+        )
 
     def test_load_environment_mode_requires_file(self):
         """Missing mode state should be treated as setup corruption, not silently defaulted."""
@@ -122,14 +136,14 @@ class ConfigLoaderTests(unittest.TestCase):
         )
         self.assertEqual(
             shipped_config["apt"]["repository"],
-            "https://isaac.download.nvidia.com/isaac-ros/release-5.1",
+            "https://isaac.download.nvidia.com/isaac-ros/release-5.2",
         )
         self.assertEqual(shipped_config["apt"]["distro"], "noble")
         self.assertEqual(shipped_config["apt"]["components"], ["main"])
         self.assertNotIn("snapshot", shipped_config["apt"])
 
     def test_repo_workspace_config_enables_internal_push_default(self):
-        """Keep the monorepo workspace override aligned with internal image publishing."""
+        """Keep the workspace override aligned with internal image publishing."""
         workspace_config_path = (
             Path(__file__).resolve().parents[3] / ".isaac-ros-cli" / "config.yaml"
         )
@@ -250,8 +264,8 @@ class ConfigLoaderTests(unittest.TestCase):
         """
         with patch.object(
             config_loader,
-            "_CONFIG_SOURCE_CANDIDATES",
-            {
+            "_config_source_candidates",
+            return_value={
                 ConfigScope.READ_ONLY: self.read_only,
                 ConfigScope.SYSTEM: self.system,
                 ConfigScope.USER: self.user,
@@ -310,8 +324,8 @@ class ConfigLoaderTests(unittest.TestCase):
         """Fail cleanly when workspace config is requested without ISAAC_ROS_WS set."""
         with patch.object(
             config_loader,
-            "_CONFIG_SOURCE_CANDIDATES",
-            {
+            "_config_source_candidates",
+            return_value={
                 ConfigScope.READ_ONLY: self.read_only,
                 ConfigScope.SYSTEM: self.system,
                 ConfigScope.USER: self.user,

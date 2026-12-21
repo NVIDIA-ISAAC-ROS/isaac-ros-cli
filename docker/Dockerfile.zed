@@ -7,7 +7,9 @@
 # license agreement from NVIDIA CORPORATION is strictly prohibited.
 
 # Dockerfile for setting up ZED SDK
-ARG BASE_IMAGE=ubuntu:24.04
+# Defaulted so a standalone `docker build` still resolves; builders override it.
+ARG ARTIFACTORY_MIRROR_REGISTRY=artifactory.nvidia.com
+ARG BASE_IMAGE=${ARTIFACTORY_MIRROR_REGISTRY}/docker-remote/ubuntu:24.04
 FROM ${BASE_IMAGE}
 
 # Use bash for RUN commands (needed for `source`)

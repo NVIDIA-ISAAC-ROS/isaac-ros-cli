@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import types
 import unittest
 from unittest import mock
+from xml.etree import ElementTree
 
 
 @contextlib.contextmanager
@@ -46,6 +47,45 @@ class TestBakeLayerDependsOn(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build_image_layers = _import_build_image_layers()
+
+    def test_config_scope_docker_directories_take_precedence(self):
+        mod = self.build_image_layers
+        config = mod.Config(platform_='x86_64')
+        config.docker_search_dirs_ = ['/existing/docker', '/workspace/docker']
+
+        with mock.patch.object(
+            mod,
+            'config_docker_search_dirs',
+            return_value=[Path('/workspace/docker'), Path('/user/docker')],
+        ):
+            config.load_config_scope_docker_search_dirs()
+
+        self.assertEqual(
+            config.docker_search_dirs_,
+            ['/workspace/docker', '/user/docker', '/existing/docker'],
+        )
+
+    def test_load_image_build_config_includes_legacy_and_scope_paths(self):
+        mod = self.build_image_layers
+        config = mod.Config(platform_='x86_64')
+
+        def load_legacy_paths():
+            config.docker_search_dirs_ = ['/legacy/docker']
+
+        with (
+            mock.patch.object(config, 'load_shell_common_config', load_legacy_paths),
+            mock.patch.object(
+                mod,
+                'config_docker_search_dirs',
+                return_value=[Path('/workspace/docker')],
+            ),
+        ):
+            config.load_image_build_config()
+
+        self.assertEqual(
+            config.docker_search_dirs_,
+            ['/workspace/docker', '/legacy/docker'],
+        )
 
     def _make_plan(self):
         mod = self.build_image_layers
@@ -236,9 +276,13 @@ class TestBakeLayerDependsOn(unittest.TestCase):
                     self.image_key_order_ = ['isaac_ros']
                     self.docker_search_dirs_ = [str(context)]
                     self.context_overrides_ = {}
+                    self.build_args_ = {}
 
-                def load_shell_common_config(self):
+                def load_image_build_config(self):
                     return True
+
+                def load_yaml(self, config_file):
+                    return False
 
             plan = mod.resolve_dockerfiles(
                 mod.ImageKey(['isaac_ros']),
@@ -266,6 +310,57 @@ class TestBakeLayerDependsOn(unittest.TestCase):
                     build_args=build_args,
                 )
             self.assertIn(cli_ref, target['tags'])
+
+    def test_image_name_matches_build_with_yaml_context_and_copied_profiles(self):
+        mod = self.build_image_layers
+        with TemporaryDirectory() as tmpdir:
+            context = Path(tmpdir)
+            docker_dir = context / 'docker'
+            profiles = docker_dir / 'middleware_profiles'
+            profiles.mkdir(parents=True)
+            (docker_dir / 'Dockerfile.isaac_ros').write_text('FROM scratch\n')
+            profile = profiles / 'transport_profile.xml'
+            profile.write_text('<profiles/>\n')
+            config_file = context / 'build.yaml'
+            config_file.write_text('context_overrides:\n  isaac_ros: ..\n')
+            build_args = ['ISAAC_DEBIAN_REPOSITORY=https://apt.example/snapshot/']
+
+            with (
+                mock.patch.object(mod.Config, 'load_shell_common_config', return_value=False),
+                mock.patch.object(mod, 'config_docker_search_dirs', return_value=[docker_dir]),
+                mock.patch.object(mod, 'check_docker_logins', return_value='registry.example'),
+                mock.patch.object(mod, 'check_docker_image_exists', return_value=False),
+                mock.patch.object(mod, 'run_shell', return_value=(True, '', '')),
+                mock.patch.object(
+                    mod.ImageBuildPlan, 'as_hcl_str', wraps=mod.ImageBuildPlan.as_hcl_str,
+                ) as as_hcl,
+                _silence_stdio(),
+            ):
+                for platform_, isaac_platform in (
+                    ('x86_64', 'amd64'),
+                    ('aarch64', 'arm64-jetpack'),
+                    ('aarch64', 'arm64-fastos'),
+                ):
+                    with self.subTest(platform=isaac_platform):
+                        references = []
+                        for content in ('<profiles/>\n', '<profiles>updated</profiles>\n'):
+                            profile.write_text(content)
+                            mod.main(
+                                ['isaac_ros'], config_file=str(config_file),
+                                platform_=platform_, isaac_ros_platform=isaac_platform,
+                                build_args=build_args, nvcr_tag=True, build_local=True,
+                            )
+                            bake = as_hcl.call_args.args[0]
+                            pushed_tags = next(iter(bake['targets'].values()))['tags']
+                            for registry in ('registry.example', 'nvcr.io/nvidia/isaac/ros'):
+                                reference = mod.get_image_name(
+                                    registry, ['isaac_ros'], isaac_platform,
+                                    include_hash=True, build_args=build_args,
+                                    config_file=str(config_file),
+                                )
+                                self.assertIn(reference, pushed_tags)
+                            references.append(reference)
+                        self.assertNotEqual(*references)
 
     def test_isaac_ros_hash_inputs_include_local_cli_debian(self):
         mod = self.build_image_layers
@@ -300,6 +395,126 @@ class TestBakeLayerDependsOn(unittest.TestCase):
 
         self.assertNotEqual(base_hash, first_override_hash)
         self.assertNotEqual(first_override_hash, second_override_hash)
+
+    def test_isaac_ros_hash_inputs_include_middleware_profiles(self):
+        mod = self.build_image_layers
+
+        with TemporaryDirectory() as tmpdir:
+            context = Path(tmpdir)
+            dockerfile_path = context / 'Dockerfile.isaac_ros'
+            dockerfile_path.write_text('FROM scratch\n', encoding='utf-8')
+
+            def image_hash():
+                return mod.Dockerfile(
+                    dockerfile_path,
+                    context,
+                    mod.ImageKey(['isaac_ros']),
+                ).md5_hash()
+
+            base_hash = image_hash()
+
+            profile_dir = context / 'docker' / 'middleware_profiles'
+            profile_dir.mkdir(parents=True)
+            profile = profile_dir / 'fastdds_large_message_profile.xml'
+            profile.write_text('<profiles>first</profiles>\n', encoding='utf-8')
+            first_profile_hash = image_hash()
+
+            profile.write_text('<profiles>second</profiles>\n', encoding='utf-8')
+            second_profile_hash = image_hash()
+
+        self.assertNotEqual(base_hash, first_profile_hash)
+        self.assertNotEqual(first_profile_hash, second_profile_hash)
+
+    def test_isaac_ros_hash_changes_when_middleware_profile_is_renamed(self):
+        mod = self.build_image_layers
+
+        with TemporaryDirectory() as tmpdir:
+            context = Path(tmpdir)
+            dockerfile_path = context / 'Dockerfile.isaac_ros'
+            dockerfile_path.write_text('FROM scratch\n', encoding='utf-8')
+            profile_dir = context / 'docker' / 'middleware_profiles'
+            profile_dir.mkdir(parents=True)
+            profile = profile_dir / 'rtps_udp_profile.xml'
+            profile.write_text('<profiles>same bytes</profiles>\n', encoding='utf-8')
+
+            def image_hash():
+                return mod.Dockerfile(
+                    dockerfile_path,
+                    context,
+                    mod.ImageKey(['isaac_ros']),
+                ).md5_hash()
+
+            before_rename = image_hash()
+            profile.rename(profile_dir / 'tuned_profile.xml')
+            after_rename = image_hash()
+
+        self.assertNotEqual(before_rename, after_rename)
+
+    def test_isaac_ros_hash_is_the_same_for_both_context_layouts(self):
+        mod = self.build_image_layers
+
+        def image_hash(rosdep_parent):
+            with TemporaryDirectory() as tmpdir:
+                context = Path(tmpdir)
+                dockerfile_path = context / 'Dockerfile.isaac_ros'
+                dockerfile_path.write_text('FROM scratch\n', encoding='utf-8')
+                rosdep_dir = context / rosdep_parent / 'rosdep'
+                rosdep_dir.mkdir(parents=True)
+                (rosdep_dir / 'extra_rosdeps.yaml').write_text('{}\n', encoding='utf-8')
+                return mod.Dockerfile(
+                    dockerfile_path,
+                    context,
+                    mod.ImageKey(['isaac_ros']),
+                ).md5_hash()
+
+        self.assertEqual(image_hash('docker'), image_hash('.'))
+
+    def test_isaac_ros_hash_ignores_profiles_outside_the_copied_folder(self):
+        mod = self.build_image_layers
+
+        with TemporaryDirectory() as tmpdir:
+            context = Path(tmpdir)
+            dockerfile_path = context / 'Dockerfile.isaac_ros'
+            dockerfile_path.write_text('FROM scratch\n', encoding='utf-8')
+
+            def image_hash():
+                return mod.Dockerfile(
+                    dockerfile_path,
+                    context,
+                    mod.ImageKey(['isaac_ros']),
+                ).md5_hash()
+
+            base_hash = image_hash()
+            # Dockerfile.isaac_ros copies only docker/middleware_profiles/.
+            (context / 'middleware_profiles').mkdir()
+            (context / 'middleware_profiles' / 'tuned_profile.xml').write_text(
+                '<profiles/>\n', encoding='utf-8')
+            hash_with_top_level_profile = image_hash()
+
+        self.assertEqual(base_hash, hash_with_top_level_profile)
+
+    def test_fastdds_large_message_profile_is_well_formed(self):
+        profile_path = (
+            Path(__file__).resolve().parents[1]
+            / 'docker' / 'middleware_profiles' / 'fastdds_large_message_profile.xml'
+        )
+        # The Dockerfile copies docker/middleware_profiles/*profile.xml into the image.
+        self.assertTrue(profile_path.name.endswith('profile.xml'))
+
+        root = ElementTree.parse(profile_path).getroot()
+        ns = {'p': 'http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles'}
+        descriptor_ids = root.findall(
+            'p:transport_descriptors/p:transport_descriptor/p:transport_id', ns)
+        declared = {element.text for element in descriptor_ids}
+        participants = root.findall('p:participant', ns)
+        self.assertEqual(len(participants), 1)
+        self.assertEqual(participants[0].get('is_default_profile'), 'true')
+        used = {
+            element.text
+            for element in participants[0].findall('p:rtps/p:userTransports/p:transport_id', ns)
+        }
+        self.assertTrue(declared)
+        self.assertEqual(used, declared)
 
     def test_apt_build_args_are_applied_to_each_bake_target(self):
         mod = self.build_image_layers
@@ -402,8 +617,8 @@ class TestBuildImageLayersMain(unittest.TestCase):
                 self.context_overrides_ = {}
                 self.s3_cache_ = None
 
-            def load_shell_common_config(self):
-                return False
+            def load_image_build_config(self):
+                return None
 
             def load_yaml(self, config_file):
                 return False

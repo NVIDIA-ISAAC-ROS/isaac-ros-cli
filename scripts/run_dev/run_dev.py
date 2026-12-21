@@ -83,18 +83,22 @@ def check_git_lfs_installed():
 
 
 def check_lfs_files(isaac_dir):
-    print(isaac_dir)
     try:
+        repository_dir = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=isaac_dir,
+            universal_newlines=True
+        ).strip()
         output = subprocess.check_output(
             ["git", "lfs", "ls-files"],
-            cwd=isaac_dir,
+            cwd=repository_dir,
             universal_newlines=True
         )
         lfs_files = [line for line in output.splitlines()]
 
         output = subprocess.check_output(
             ["git", "lfs", "status"],
-            cwd=isaac_dir,
+            cwd=repository_dir,
             universal_newlines=True
         )
         lfs_files_status = [line for line in output.splitlines()]
@@ -103,7 +107,7 @@ def check_lfs_files(isaac_dir):
             if "-" in line.split()[1]:
                 file = line.split()[2]
                 if not any(file in line for line in lfs_files_status):
-                    if not os.path.exists(os.path.join(isaac_dir, file)):
+                    if not os.path.exists(os.path.join(repository_dir, file)):
                         print(f"LFS file {file} is missing. "
                               "Please run `git lfs pull` after installing git-lfs.")
                         sys.exit(1)
@@ -235,6 +239,12 @@ def get_docker_args(platform):
         f"-e HOST_USER_UID={os.getuid()}",
         f"-e HOST_USER_GID={os.getgid()}",
     ])
+    # Passed by value, unlike the bare `-e NAME` forms above: Docker turns an
+    # unset bare variable into an empty one, and an empty index URL breaks pip.
+    for pip_var in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"):
+        pip_value = os.environ.get(pip_var)
+        if pip_value:
+            docker_args.append(f"-e {pip_var}={shlex.quote(pip_value)}")
     if os.path.exists("/etc/fastos-release"):
         docker_args.append("-v /etc/fastos-release:/etc/fastos-release:ro")
     if platform == "aarch64":
@@ -583,8 +593,11 @@ def validate_prerequisites(args, isaac_dir):
     check_lfs_files(isaac_dir)
 
 
-def resolve_target_image(args, config, env_list, build_args=None):
+def resolve_target_image(args, config, env_list, build_args=None, config_path=''):
     """Determine the target image name and cache registry.
+
+    The name is looked up with the same build configuration (``config_path``) that
+    the build uses, so it matches the tag the build produces.
 
     Returns (base_name, cache_from_registry_name, cached_image_name).
     """
@@ -604,6 +617,7 @@ def resolve_target_image(args, config, env_list, build_args=None):
         args.isaac_ros_platform,
         include_hash=True,
         build_args=build_args,
+        config_file=config_path or get_isaac_ros_common_config_path(),
     )
 
     if args.use_cached_build_image:
@@ -698,7 +712,7 @@ def main():
 
     if args.mode == 'build':
         base_name, _, cached_image_name = resolve_target_image(
-            args, config, env_list, build_args=build_args)
+            args, config, env_list, build_args=build_args, config_path=config_path)
         ensure_image_available(
             args, base_name, cached_image_name, config_path, env_list,
             allow_implicit_remote_build=True,
@@ -708,7 +722,7 @@ def main():
 
     if args.mode == 'start':
         base_name, _, cached_image_name = resolve_target_image(
-            args, config, env_list, build_args=build_args)
+            args, config, env_list, build_args=build_args, config_path=config_path)
         if not check_local_image_exists(base_name):
             print(f"Error: Docker image {base_name} not found locally.")
             print("Build the image first with '--mode build', or use '--mode run' "
@@ -725,7 +739,7 @@ def main():
 
     # No running container was found, so ensure the image exists and launch one.
     base_name, _, cached_image_name = resolve_target_image(
-        args, config, env_list, build_args=build_args)
+        args, config, env_list, build_args=build_args, config_path=config_path)
     ensure_image_available(
         args, base_name, cached_image_name, config_path, env_list, build_args=build_args)
     print(f"Using image: {base_name}")

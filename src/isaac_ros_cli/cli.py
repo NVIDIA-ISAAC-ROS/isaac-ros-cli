@@ -10,6 +10,7 @@
 import click
 
 from isaac_ros_cli.commands.activate import activate
+from isaac_ros_cli.commands.generate_docker_layer import generate_docker_layer
 from isaac_ros_cli.commands.init import init
 from isaac_ros_cli.commands.status import status
 
@@ -22,6 +23,7 @@ def cli():
 
 # Register commands
 cli.add_command(activate)
+cli.add_command(generate_docker_layer)
 cli.add_command(init)
 cli.add_command(status)
 
